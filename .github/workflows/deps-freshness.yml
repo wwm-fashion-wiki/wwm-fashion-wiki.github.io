@@ -1,0 +1,54 @@
+name: Dependency freshness
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Require exact version pins
+        run: |
+          node -e '
+            const pkg = require("./package.json");
+            const bad = [];
+            for (const section of ["dependencies", "devDependencies"]) {
+              for (const [name, range] of Object.entries(pkg[section] || {})) {
+                if (!/^\d+\.\d+\.\d+/.test(range)) bad.push(`${name}: ${range}`);
+              }
+            }
+            if (bad.length) {
+              console.error("Non-exact version ranges found (remove ^ / ~ / tags):");
+              for (const line of bad) console.error("  " + line);
+              process.exit(1);
+            }
+            console.log("All dependencies are pinned to exact versions.");
+          '
+
+      - name: Fail if any dependency is not on latest
+        run: |
+          set +e
+          out=$(npm outdated 2>&1)
+          code=$?
+          set -e
+          if [ -n "$out" ]; then
+            echo "$out"
+          fi
+          if [ "$code" -ne 0 ]; then
+            echo "::error::Outdated dependencies found. Bump them to latest and open a follow-up PR."
+            exit 1
+          fi
+          echo "All dependencies are on latest."
